@@ -36,13 +36,16 @@ xcrun --sdk iphoneos clang \
   -O2 \
   -Wall \
   -DCAP_VERSION=\"$VERSION\" \
+  -DCAP_MERGED=1 \
   -dynamiclib \
   -install_name "@executable_path/Frameworks/$OUTPUT" \
   -framework Foundation \
   -framework AVFoundation \
   -framework UIKit \
+  -framework CoreGraphics \
+  -framework MediaPlayer \
   -o "$OUTPUT" \
-  CodaAutoPlay.m
+  CodaAutoPlay.m CodaTweak.m
 
 # 注入到已签名的 App 里后会被整体重签，这里先做一次 ad-hoc 签名，
 # 保证 dylib 本身在文件系统上是合法的 Mach-O 可执行体。
