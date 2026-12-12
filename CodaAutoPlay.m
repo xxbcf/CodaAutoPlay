@@ -270,7 +270,8 @@ static void CAPFirePlayback(NSString *reasonText) {
 // 让进程一直活着；触发播放成功、或回到前台、或超时就关掉。
 
 static AVAudioPlayer *gKeepAlivePlayer = nil;
-static UIBackgroundTaskIdentifier gKeepAliveTask = UIBackgroundTaskInvalid;
+static UIBackgroundTaskIdentifier gKeepAliveTask = 0;   // 0 == UIBackgroundTaskInvalid，但不能用常量初始化
+static BOOL gKeepAliveTaskActive = NO;
 static NSTimer *gKeepAliveTimeout = nil;
 
 static NSData *CAPSilentWAVData(void) {
@@ -303,9 +304,10 @@ static NSData *CAPSilentWAVData(void) {
 }
 
 static void CAPKeepAliveEndTask(void) {
-    if (gKeepAliveTask == UIBackgroundTaskInvalid) { return; }
+    if (!gKeepAliveTaskActive) { return; }
     [[UIApplication sharedApplication] endBackgroundTask:gKeepAliveTask];
-    gKeepAliveTask = UIBackgroundTaskInvalid;
+    gKeepAliveTask = 0;
+    gKeepAliveTaskActive = NO;
 }
 
 static void CAPKeepAliveStop(NSString *reason) {
@@ -351,12 +353,13 @@ static void CAPKeepAliveStart(NSString *reason) {
     BOOL ok = [gKeepAlivePlayer play];
     CAPLog(@"后台保活开启（%@）：静音循环%@", reason, ok ? @"已启动" : @"启动失败");
 
-    if (gKeepAliveTask == UIBackgroundTaskInvalid) {
+    if (!gKeepAliveTaskActive) {
         gKeepAliveTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"CodaAutoPlay"
                                                                      expirationHandler:^{
             CAPLog(@"后台任务时间到，交还系统");
             CAPKeepAliveEndTask();
         }];
+        gKeepAliveTaskActive = (gKeepAliveTask != UIBackgroundTaskInvalid);
     }
 
     if (gKeepAliveTimeout) { [gKeepAliveTimeout invalidate]; }
