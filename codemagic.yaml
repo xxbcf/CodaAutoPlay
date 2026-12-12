@@ -1,0 +1,25 @@
+workflows:
+  build-dylib:
+    name: Build CodaAutoPlay dylib
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+      vars:
+        MIN_IOS: "16.0"
+    scripts:
+      - name: Show toolchain
+        script: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+      - name: Build dylib
+        script: |
+          chmod +x build.sh
+          ./build.sh
+      - name: Verify
+        script: |
+          file CodaAutoPlay.dylib
+          otool -L CodaAutoPlay.dylib
+          shasum -a 256 CodaAutoPlay.dylib
+    artifacts:
+      - CodaAutoPlay.dylib
