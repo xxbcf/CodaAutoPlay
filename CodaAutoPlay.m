@@ -33,6 +33,10 @@ static NSString *const kLogFileName = @"CodaAutoPlay.log";
 // 兜底贴在导航栏上的按钮 tag（导航栏 item 找不到时才用）
 static const NSInteger kSettingsEntryButtonTag = 9101;
 
+#ifndef CAP_VERSION
+#define CAP_VERSION "dev"
+#endif
+
 #pragma mark - 日志
 
 static NSString *CAPDocumentsPath(void) {
@@ -990,7 +994,8 @@ static void CAPInitialize(void) {
         }];
 
         CAPConfig *config = CAPLoadConfig();
-        CAPLog(@"已加载 v1.2.0（CarPlay %@，蓝牙 %@，蓝牙模式 %@，保活 %@）",
+        CAPLog(@"已加载 v%s（CarPlay %@，蓝牙 %@，蓝牙模式 %@，保活 %@）",
+               CAP_VERSION,
                config.autoPlayCarPlay ? @"开" : @"关",
                config.autoPlayBluetooth ? @"开" : @"关",
                config.anyBluetoothDevice ? @"所有设备" : @"仅白名单",
