@@ -28,6 +28,10 @@ static NSString *const kKeyKeepAlive    = @"CodaAutoPlay.keepAlive";
 static NSString *const kKeySettleDelay  = @"CodaAutoPlay.settleDelay";
 static NSString *const kKeyCooldown     = @"CodaAutoPlay.cooldown";
 
+// 「打开 App 时自动播放」两个独立开关：一个只认车机/蓝牙，一个任何输出都播。
+static NSString *const kKeyStartupCarBT = @"CodaAutoPlay.startupAutoPlayCarOrBT";
+static NSString *const kKeyStartupAny   = @"CodaAutoPlay.startupAutoPlayAny";
+
 static NSString *const kLogFileName = @"CodaAutoPlay.log";
 
 #ifndef CAP_VERSION
@@ -511,15 +515,16 @@ static CodaLyricCenter *CAPLyricCenter(void) {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 4;
+    return 5;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case 0: return 3;                              // CarPlay / 蓝牙 / 后台保活
-        case 1: return 3;                              // 车载歌词开关 / 歌词设置 / 清空缓存
-        case 2: return 2;                              // 所有设备 / 仅白名单
-        case 3: return self.devices.count + 2;         // 白名单 + 添加当前设备 + 手动添加
+        case 1: return 2;                              // 打开 App：车机蓝牙 / 任何输出
+        case 2: return 3;                              // 车载歌词开关 / 歌词设置 / 清空缓存
+        case 3: return 2;                              // 所有设备 / 仅白名单
+        case 4: return self.devices.count + 2;         // 白名单 + 添加当前设备 + 手动添加
         default: return 0;
     }
 }
@@ -527,9 +532,10 @@ static CodaLyricCenter *CAPLyricCenter(void) {
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
         case 0: return @"自动播放";
-        case 1: return @"车载歌词";
-        case 2: return @"蓝牙触发方式";
-        case 3: return @"车机蓝牙白名单";
+        case 1: return @"打开 App 时";
+        case 2: return @"车载歌词";
+        case 3: return @"蓝牙触发方式";
+        case 4: return @"车机蓝牙白名单";
         default: return nil;
     }
 }
@@ -539,10 +545,12 @@ static CodaLyricCenter *CAPLyricCenter(void) {
         case 0:
             return @"接上车机后自动继续上次播放的那首歌和进度。Coda 需要还在运行，被系统彻底结束掉时无法唤起。\n\n「锁屏/后台保活」会在后台放一段听不见的静音，让进程不被系统冻结——关掉它，锁屏后断开蓝牙再连上大概率收不到通知，也就不会自动播放。代价是后台会一直有一点待机耗电。";
         case 1:
-            return @"打开后，锁屏“正在播放”卡片上会显示正在唱的这一句。「歌词设置」里可以调显示位置、来源、快慢；「清空歌词缓存」会把本地存下的歌词全部删掉，下次重新联网查。";
+            return @"这两个开关跟上面的「接入时自动播放」互不影响。\n· 车机/蓝牙：只有当前输出是 CarPlay 或蓝牙时才播，外放和耳机不播。\n· 任何情况：外放扬声器也照样播。\n两个都打开时以「任何情况」为准。都关掉时，打开 App 不会自动播，接上车机才播。";
         case 2:
-            return @"无线 CarPlay 会先连上车机蓝牙再切到 CarPlay，这两种接入只算一次，不会重复播放。选「仅白名单」时，只有名字匹配下面列表的蓝牙才会触发。";
+            return @"打开后，锁屏“正在播放”卡片上会显示正在唱的这一句。「歌词设置」里可以调显示位置、来源、快慢；「清空歌词缓存」会把本地存下的歌词全部删掉，下次重新联网查。";
         case 3:
+            return @"无线 CarPlay 会先连上车机蓝牙再切到 CarPlay，这两种接入只算一次，不会重复播放。选「仅白名单」时，只有名字匹配下面列表的蓝牙才会触发。";
+        case 4:
             return [NSString stringWithFormat:@"匹配规则：包含即可，不区分大小写。\n当前输出：%@", CAPCurrentOutputDescription()];
         default:
             return nil;
@@ -578,6 +586,18 @@ static CodaLyricCenter *CAPLyricCenter(void) {
     }
 
     if (indexPath.section == 1) {
+        BOOL anyRow = (indexPath.row == 1);
+        cell.textLabel.text = anyRow ? @"任何情况下都自动播放" : @"车机 / 蓝牙上才自动播放";
+        cell.textLabel.numberOfLines = 0;
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = anyRow ? CAPBoolValue(kKeyStartupAny, NO) : CAPBoolValue(kKeyStartupCarBT, NO);
+        toggle.tag = anyRow ? 105 : 104;
+        [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        return cell;
+    }
+
+    if (indexPath.section == 2) {
         if (indexPath.row == 0) {
             cell.textLabel.text = @"车载歌词显示";
             UISwitch *toggle = [[UISwitch alloc] init];
@@ -602,7 +622,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
         return cell;
     }
 
-    if (indexPath.section == 2) {
+    if (indexPath.section == 3) {
         BOOL anyRow = (indexPath.row == 0);
         BOOL selected = anyRow ? CAPBoolValue(kKeyAnyDevice, YES) : !CAPBoolValue(kKeyAnyDevice, YES);
         cell.textLabel.text = anyRow ? @"所有蓝牙设备都播放" : @"仅白名单内的蓝牙";
@@ -611,7 +631,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
         return cell;
     }
 
-    if (indexPath.section == 3) {
+    if (indexPath.section == 4) {
         if (indexPath.row < (NSInteger)self.devices.count) {
             cell.textLabel.text = self.devices[indexPath.row];
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -647,6 +667,8 @@ static CodaLyricCenter *CAPLyricCenter(void) {
         case 100: key = kKeyCarPlay; break;
         case 101: key = kKeyBluetooth; break;
         case 102: key = kKeyKeepAlive; break;
+        case 104: key = kKeyStartupCarBT; break;
+        case 105: key = kKeyStartupAny; break;
         default: return;
     }
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:key];
@@ -665,7 +687,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    return indexPath.section == 3 && indexPath.row < (NSInteger)self.devices.count;
+    return indexPath.section == 4 && indexPath.row < (NSInteger)self.devices.count;
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle
@@ -679,7 +701,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 
-    if (indexPath.section == 1) {
+    if (indexPath.section == 2) {
         if (indexPath.row == 1) {                       // 歌词设置
             Class lyricPage = NSClassFromString(@"CodaPluginSettingsViewController");
             if (!lyricPage) {
@@ -711,7 +733,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
             [alert addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
                 [lyric clearCache];
                 CAPLog(@"设置页：清空歌词缓存（%lu 首）", (unsigned long)count);
-                [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:1]
+                [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:2]
                                   withRowAnimation:UITableViewRowAnimationNone];
             }]];
             [self presentViewController:alert animated:YES completion:nil];
@@ -720,17 +742,17 @@ static CodaLyricCenter *CAPLyricCenter(void) {
         return;
     }
 
-    if (indexPath.section == 2) {
+    if (indexPath.section == 3) {
         BOOL anyDevice = (indexPath.row == 0);
         [[NSUserDefaults standardUserDefaults] setBool:anyDevice forKey:kKeyAnyDevice];
         [[NSUserDefaults standardUserDefaults] synchronize];
         CAPLog(@"设置页：蓝牙触发方式 = %@", anyDevice ? @"所有设备" : @"仅白名单");
-        [tableView reloadSections:[NSIndexSet indexSetWithIndex:2]
+        [tableView reloadSections:[NSIndexSet indexSetWithIndex:3]
                  withRowAnimation:UITableViewRowAnimationNone];
         return;
     }
 
-    if (indexPath.section == 3) {
+    if (indexPath.section == 4) {
         if (indexPath.row < (NSInteger)self.devices.count) {
             return;
         }
@@ -772,7 +794,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
     [self.devices addObject:name];
     CAPSetWhitelist(self.devices);
     CAPLog(@"设置页：白名单新增 %@", name);
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:3]
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:4]
                  withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
@@ -1064,8 +1086,10 @@ static BOOL CAPPortIsCarOrBluetooth(NSString *portType) {
 }
 
 static void CAPTryStartupPlay(NSString *trigger) {
-    CAPConfig *config = CAPLoadConfig();
-    if (!config.autoPlayCarPlay && !config.autoPlayBluetooth) { return; }
+    // 这两个开关跟「CarPlay 接入 / 蓝牙接入」完全独立，互不影响。
+    BOOL anyOutput = CAPBoolValue(kKeyStartupAny, NO);
+    BOOL carOrBTOnly = CAPBoolValue(kKeyStartupCarBT, NO);
+    if (!anyOutput && !carOrBTOnly) { return; }
 
     AVAudioSession *session = AVAudioSession.sharedInstance;
     NSError *error = nil;
@@ -1077,19 +1101,21 @@ static void CAPTryStartupPlay(NSString *trigger) {
         CAPLog(@"启动判断：读不到当前输出");
         return;
     }
-    BOOL isCarPlay = [output.portType isEqualToString:AVAudioSessionPortCarAudio];
-    BOOL isBT = [output.portType isEqualToString:AVAudioSessionPortBluetoothA2DP] ||
-                [output.portType isEqualToString:AVAudioSessionPortBluetoothHFP] ||
-                [output.portType isEqualToString:AVAudioSessionPortBluetoothLE];
     CAPLog(@"启动判断：当前输出 %@（%@）", output.portName ?: @"未知设备", output.portType);
 
-    if (isCarPlay && !config.autoPlayCarPlay) { return; }
-    if (isBT && !config.autoPlayBluetooth) { return; }
-    if (isBT && !CAPBluetoothAllowed(config, output.portName)) {
-        CAPLog(@"启动判断：蓝牙设备不在白名单里，不播放");
+    if (anyOutput) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            CAPFirePlayback([NSString stringWithFormat:@"%@ → 任何输出", trigger]);
+        });
         return;
     }
-    if (!isCarPlay && !isBT) { return; }
+
+    // 只认车机 / 蓝牙：外放、耳机这些不播。
+    if (!CAPPortIsCarOrBluetooth(output.portType)) {
+        CAPLog(@"启动判断：当前不是车机或蓝牙，按开关不播放");
+        return;
+    }
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
