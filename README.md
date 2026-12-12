@@ -1,4 +1,4 @@
-# CodaAutoPlay v1.5.0（车载播放 + 车载歌词）
+# CodaAutoPlay v1.6.0（车载播放 + 车载歌词）
 
 一个 dylib，以**车载播放**为主页，歌词作为其中的一项能力。
 
@@ -6,10 +6,10 @@
 
 ## 用哪个文件
 
-下载 Release 里的 `CodaAutoPlay-v1.5.0.dylib`，全能签注入时路径写成：
+下载 Release 里的 `CodaAutoPlay-v1.6.0.dylib`，全能签注入时路径写成：
 
 ```
-Frameworks/CodaAutoPlay-v1.5.0.dylib
+Frameworks/CodaAutoPlay-v1.6.0.dylib
 ```
 
 （dylib 里写死了自己的 `install_name`，文件名改了会闪退。）
@@ -19,11 +19,14 @@ Frameworks/CodaAutoPlay-v1.5.0.dylib
 Coda 内 `设置` 页 → 左上角 **「车载播放」** → 车载播放设置页：
 
 1. **自动播放**：CarPlay 接入时自动播放 / 车载蓝牙接入时自动播放 / 锁屏·后台保活
-2. **车载歌词**：车载歌词显示（开关）/ 歌词设置 → / 清空歌词缓存
-3. **蓝牙触发方式**：所有蓝牙设备都播放 / 仅白名单内的蓝牙
-4. **车机蓝牙白名单**：列表（左滑删除）+ 添加当前设备 + 手动添加
+2. **打开 App 时**：车机·蓝牙上才自动播放 / 任何情况下都自动播放（两个独立开关，都默认关）
+3. **车载歌词**：车载歌词显示（开关）/ 歌词设置 → / 清空歌词缓存
+4. **蓝牙触发方式**：所有蓝牙设备都播放 / 仅白名单内的蓝牙
+5. **车机蓝牙白名单**：列表（左滑删除）+ 添加当前设备 + 手动添加
 
 「歌词设置」进去是原来的歌词页：歌词开关与状态、歌词显示在歌名行/副标题行、歌词来源与顺序、歌词快慢微调。
+
+打开 App 时的两个开关跟「接入时自动播放」完全独立：车机·蓝牙那个只认 CarPlay/蓝牙输出，任何情况那个连外放扬声器都播；两个都开以「任何情况」为准。
 
 「清空歌词缓存」会删掉 `Caches/CodaLyricCache.json` 和内存里的歌词，下次播放重新联网查；行尾会显示当前缓存了几首。
 
@@ -34,7 +37,7 @@ Coda 内 `设置` 页 → 左上角 **「车载播放」** → 车载播放设�
 - 一次“上车”只触发一次（无线 CarPlay 会先连蓝牙再切 carAudio，两个通知算一次），冷却 30 秒。
 - **后台保活**：进后台或在车机/蓝牙上断开时，放一段听不见的静音循环，让进程不被系统挂起。
 - 被电话/短视频等打断后，中断结束时自动恢复保活。
-- App 启动 / 回前台时再判一次当前输出，若是车机或蓝牙就补一次播放（保活没顶住时的兜底）。
+- App 启动 / 回前台时的兜底播放由「打开 App 时」两个开关控制，默认关闭。
 
 ## 设置项
 
@@ -45,6 +48,8 @@ Coda 内 `设置` 页 → 左上角 **「车载播放」** → 车载播放设�
 | `CodaAutoPlay.bluetoothAnyDevice` | 所有蓝牙设备 / 仅白名单 | 所有设备 |
 | `CodaAutoPlay.bluetoothWhitelist` | 白名单（设备名包含即命中） | 空 |
 | `CodaAutoPlay.keepAlive` | 锁屏/后台保活 | 开 |
+| `CodaAutoPlay.startupAutoPlayCarOrBT` | 打开 App 时，车机/蓝牙上自动播放 | 关 |
+| `CodaAutoPlay.startupAutoPlayAny` | 打开 App 时，任何输出都自动播放 | 关 |
 | `CodaAutoPlay.settleDelay` | 接入后延迟秒数 | 1.5 |
 | `CodaAutoPlay.cooldown` | 两次触发最小间隔 | 30 |
 
@@ -64,7 +69,7 @@ Coda 内 `设置` 页 → 左上角 **「车载播放」** → 车载播放设�
 
 ```bash
 ./build.sh            # 读 VERSION 文件
-VERSION=1.5.0 ./build.sh
+VERSION=1.6.0 ./build.sh
 ```
 
 产物：`CodaAutoPlay-v<版本>.dylib`，编译 `CodaAutoPlay.m` + `CodaTweak.m`，`-DCAP_MERGED=1` 关闭插件自带入口，只保留「车载播放」这一个入口按钮。
