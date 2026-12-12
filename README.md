@@ -1,4 +1,4 @@
-# CodaAutoPlay v1.6.0（车载播放 + 车载歌词）
+# CodaAutoPlay v1.7.0（车载播放 + 车载歌词）
 
 一个 dylib，以**车载播放**为主页，歌词作为其中的一项能力。
 
@@ -6,10 +6,10 @@
 
 ## 用哪个文件
 
-下载 Release 里的 `CodaAutoPlay-v1.6.0.dylib`，全能签注入时路径写成：
+下载 Release 里的 `CodaAutoPlay-v1.7.0.dylib`，全能签注入时路径写成：
 
 ```
-Frameworks/CodaAutoPlay-v1.6.0.dylib
+Frameworks/CodaAutoPlay-v1.7.0.dylib
 ```
 
 （dylib 里写死了自己的 `install_name`，文件名改了会闪退。）
@@ -18,7 +18,7 @@ Frameworks/CodaAutoPlay-v1.6.0.dylib
 
 Coda 内 `设置` 页 → 左上角 **「车载播放」** → 车载播放设置页：
 
-1. **自动播放**：CarPlay 接入时自动播放 / 车载蓝牙接入时自动播放 / 锁屏·后台保活
+1. **自动播放**：CarPlay 接入时自动播放 / 车载蓝牙接入时自动播放 / 锁屏·后台保活 / 保活时长选（30 分钟 / 2 小时 / 8 小时 / 不限制）
 2. **打开 App 时**：车机·蓝牙上才自动播放 / 任何情况下都自动播放（两个独立开关，都默认关）
 3. **车载歌词**：车载歌词显示（开关）/ 歌词设置 → / 清空歌词缓存
 4. **蓝牙触发方式**：所有蓝牙设备都播放 / 仅白名单内的蓝牙
@@ -48,6 +48,7 @@ Coda 内 `设置` 页 → 左上角 **「车载播放」** → 车载播放设�
 | `CodaAutoPlay.bluetoothAnyDevice` | 所有蓝牙设备 / 仅白名单 | 所有设备 |
 | `CodaAutoPlay.bluetoothWhitelist` | 白名单（设备名包含即命中） | 空 |
 | `CodaAutoPlay.keepAlive` | 锁屏/后台保活 | 开 |
+| `CodaAutoPlay.keepAliveMinutes` | 保活多久后自动停（0 = 不限制） | 60 |
 | `CodaAutoPlay.startupAutoPlayCarOrBT` | 打开 App 时，车机/蓝牙上自动播放 | 关 |
 | `CodaAutoPlay.startupAutoPlayAny` | 打开 App 时，任何输出都自动播放 | 关 |
 | `CodaAutoPlay.settleDelay` | 接入后延迟秒数 | 1.5 |
@@ -69,7 +70,7 @@ Coda 内 `设置` 页 → 左上角 **「车载播放」** → 车载播放设�
 
 ```bash
 ./build.sh            # 读 VERSION 文件
-VERSION=1.6.0 ./build.sh
+VERSION=1.7.0 ./build.sh
 ```
 
 产物：`CodaAutoPlay-v<版本>.dylib`，编译 `CodaAutoPlay.m` + `CodaTweak.m`，`-DCAP_MERGED=1` 关闭插件自带入口，只保留「车载播放」这一个入口按钮。
