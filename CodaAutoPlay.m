@@ -32,6 +32,25 @@ static NSString *const kKeyCooldown     = @"CodaAutoPlay.cooldown";
 static NSString *const kKeyStartupCarBT = @"CodaAutoPlay.startupAutoPlayCarOrBT";
 static NSString *const kKeyStartupAny   = @"CodaAutoPlay.startupAutoPlayAny";
 
+// 保活时长（分钟，0 = 不限制），默认 60
+static NSString *const kKeyKeepAliveMinutes = @"CodaAutoPlay.keepAliveMinutes";
+
+static const NSInteger kKeepAliveDefaultMinutes = 60;
+
+static NSInteger CAPKeepAliveMinutes(void) {
+    NSNumber *stored = [[NSUserDefaults standardUserDefaults] objectForKey:kKeyKeepAliveMinutes];
+    if (!stored) { return kKeepAliveDefaultMinutes; }
+    return stored.integerValue;
+}
+
+static NSString *CAPKeepAliveMinutesLabel(NSInteger minutes) {
+    if (minutes <= 0) { return @"不限制"; }
+    if (minutes % 60 == 0) {
+        return [NSString stringWithFormat:@"%ld 小时", (long)(minutes / 60)];
+    }
+    return [NSString stringWithFormat:@"%ld 分钟", (long)minutes];
+}
+
 static NSString *const kLogFileName = @"CodaAutoPlay.log";
 
 #ifndef CAP_VERSION
@@ -374,12 +393,18 @@ static void CAPKeepAliveStart(NSString *reason) {
         gKeepAliveTaskActive = (gKeepAliveTask != UIBackgroundTaskInvalid);
     }
 
-    if (gKeepAliveTimeout) { [gKeepAliveTimeout invalidate]; }
-    gKeepAliveTimeout = [NSTimer scheduledTimerWithTimeInterval:60 * 60
-                                                        repeats:NO
-                                                          block:^(NSTimer *timer) {
-        CAPKeepAliveStop(@"超过 60 分钟");
-    }];
+    if (gKeepAliveTimeout) { [gKeepAliveTimeout invalidate]; gKeepAliveTimeout = nil; }
+    NSInteger minutes = CAPKeepAliveMinutes();
+    if (minutes > 0) {
+        gKeepAliveTimeout = [NSTimer scheduledTimerWithTimeInterval:(NSTimeInterval)minutes * 60.0
+                                                            repeats:NO
+                                                              block:^(NSTimer *timer) {
+            CAPKeepAliveStop([NSString stringWithFormat:@"超过 %@", CAPKeepAliveMinutesLabel(minutes)]);
+        }];
+        CAPLog(@"保活时长：%@", CAPKeepAliveMinutesLabel(minutes));
+    } else {
+        CAPLog(@"保活时长：不限制");
+    }
 }
 
 #pragma mark - 路由变化
@@ -520,7 +545,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 3;                              // CarPlay / 蓝牙 / 后台保活
+        case 0: return 4;                              // CarPlay / 蓝牙 / 后台保活 / 保活时长
         case 1: return 2;                              // 打开 App：车机蓝牙 / 任何输出
         case 2: return 3;                              // 车载歌词开关 / 歌词设置 / 清空缓存
         case 3: return 2;                              // 所有设备 / 仅白名单
@@ -543,7 +568,7 @@ static CodaLyricCenter *CAPLyricCenter(void) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     switch (section) {
         case 0:
-            return @"接上车机后自动继续上次播放的那首歌和进度。Coda 需要还在运行，被系统彻底结束掉时无法唤起。\n\n「锁屏/后台保活」会在后台放一段听不见的静音，让进程不被系统冻结——关掉它，锁屏后断开蓝牙再连上大概率收不到通知，也就不会自动播放。代价是后台会一直有一点待机耗电。";
+            return @"接上车机后自动继续上次播放的那首歌和进度。Coda 需要还在运行，被系统彻底结束掉时无法唤起。\n\n「锁屏/后台保活」会在后台放一段听不见的静音，让进程不被系统冻结——关掉它，锁屏后断开蓝牙再连上大概率收不到通知，也就不会自动播放。代价是后台会一直有一点待机耗电（约 1%/小时）。\n\n「保活时长」到点后保险丝会断掉，进程可能被系统挂起。选「不限制」就一直挂着，适合每天长时间停放后直接上车；只是后台耗电会一直累积。";
         case 1:
             return @"这两个开关跟上面的「接入时自动播放」互不影响。\n· 车机/蓝牙：只有当前输出是 CarPlay 或蓝牙时才播，外放和耳机不播。\n· 任何情况：外放扬声器也照样播。\n两个都打开时以「任何情况」为准。都关掉时，打开 App 不会自动播，接上车机才播。";
         case 2:
@@ -566,6 +591,15 @@ static CodaLyricCenter *CAPLyricCenter(void) {
     cell.detailTextLabel.text = nil;
 
     if (indexPath.section == 0) {
+        if (indexPath.row == 3) {
+            cell.textLabel.text = [NSString stringWithFormat:@"保活时长：%@",
+                                   CAPKeepAliveMinutesLabel(CAPKeepAliveMinutes())];
+            cell.textLabel.textColor = CAPBoolValue(kKeyKeepAlive, YES) ? [UIColor labelColor]
+                                                                       : [UIColor secondaryLabelColor];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
         if (indexPath.row == 2) {
             cell.textLabel.text = @"锁屏/后台保活";
             UISwitch *toggle = [[UISwitch alloc] init];
@@ -701,6 +735,11 @@ static CodaLyricCenter *CAPLyricCenter(void) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 
+    if (indexPath.section == 0 && indexPath.row == 3) {
+        [self chooseKeepAliveMinutes];
+        return;
+    }
+
     if (indexPath.section == 2) {
         if (indexPath.row == 1) {                       // 歌词设置
             Class lyricPage = NSClassFromString(@"CodaPluginSettingsViewController");
@@ -782,6 +821,49 @@ static CodaLyricCenter *CAPLyricCenter(void) {
             [self presentViewController:alert animated:YES completion:nil];
         }
     }
+}
+
+/// 保活时长：30 分钟 / 2 小时 / 8 小时 / 不限制
+- (void)chooseKeepAliveMinutes {
+    NSArray<NSNumber *> *options = @[@30, @120, @480, @0];
+    NSInteger current = CAPKeepAliveMinutes();
+
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"锁屏/后台保活时长"
+                                                                   message:@"到点后保活会自动停止，之后上车可能收不到重连通知。"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSNumber *option in options) {
+        NSInteger minutes = option.integerValue;
+        NSString *title = CAPKeepAliveMinutesLabel(minutes);
+        if (minutes == current) { title = [title stringByAppendingString:@"（当前）"]; }
+        __weak typeof(self) weakSelf = self;
+        [sheet addAction:[UIAlertAction actionWithTitle:title
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction *action) {
+            [weakSelf applyKeepAliveMinutes:minutes];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+
+    // iPad 上必须给锚点，否则会崩。
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds),
+                                                               CGRectGetMidY(self.view.bounds), 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)applyKeepAliveMinutes:(NSInteger)minutes {
+    [[NSUserDefaults standardUserDefaults] setInteger:minutes forKey:kKeyKeepAliveMinutes];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    CAPLog(@"设置页：保活时长 = %@", CAPKeepAliveMinutesLabel(minutes));
+
+    // 正在保活就按新时长重新计时
+    if (CAPBoolValue(kKeyKeepAlive, YES) &&
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        CAPKeepAliveStop(@"改保活时长");
+        CAPKeepAliveStart(@"改保活时长");
+    }
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0]
+                  withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)addDeviceNamed:(NSString *)name {
@@ -1195,12 +1277,13 @@ static void CAPInitialize(void) {
         }];
 
         CAPConfig *config = CAPLoadConfig();
-        CAPLog(@"已加载 v%s（CarPlay %@，蓝牙 %@，蓝牙模式 %@，保活 %@）",
+        CAPLog(@"已加载 v%s（CarPlay %@，蓝牙 %@，蓝牙模式 %@，保活 %@，保活时长 %@）",
                CAP_VERSION,
                config.autoPlayCarPlay ? @"开" : @"关",
                config.autoPlayBluetooth ? @"开" : @"关",
                config.anyBluetoothDevice ? @"所有设备" : @"仅白名单",
-               config.keepAlive ? @"开" : @"关");
+               config.keepAlive ? @"开" : @"关",
+               CAPKeepAliveMinutesLabel(CAPKeepAliveMinutes()));
 
 #ifndef CAP_MERGED
         dispatch_async(dispatch_get_main_queue(), ^{
