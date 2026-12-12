@@ -9,13 +9,13 @@
 - **CarPlay 接入自动播放**：检测到音频路由切到 `AVAudioSessionPortCarAudio`。
 - **车载蓝牙接入自动播放**：检测到 `BluetoothA2DP` / `BluetoothHFP` / `BluetoothLE`，可限定设备白名单。
 - **接着上次的播**：只是给系统发一条“播放”指令，由 Coda 自己的恢复逻辑接住，从上次的歌曲和进度继续，不重头开始。
-- **防重复触发**：同一次连接只认一次（A2DP 和 HFP 连着来两条也只算一条）；断开后重置；30 秒冷却；其他 App 正在播放时主动放弃，不抢。
+- **防重复触发**：同一次“上车”只认一次。无线 CarPlay 会先连车机蓝牙、再切到 CarPlay，这两条通知共用同一个会话标记，不会连播两次；断开后标记重置。
+- **设置页入口**：Coda 的「设置」页左上角多一个「车载播放」按钮，点进去是插件自己的设置页，开关和蓝牙白名单都在里面改，**改完立刻生效，不用重签名重装**。
 
 ## 它做不到什么
 
 - **Coda 被系统杀掉后叫不醒它**。dylib 只在 Coda 进程里存在，App 没运行就不会有任何反应。要真正的“上车必响”得写 SpringBoard 插件去拉起 App，那是越狱方案。
 - **改不了“随机播放”状态**。外部只能发播放/暂停这类指令，控制不了 Coda 内部的 shuffle 开关。上次是随机模式，恢复后还是随机。
-- **没有设置界面**。开关靠配置文件，改完重新打包注入。
 
 ## 使用
 
@@ -44,58 +44,54 @@
 
 Coda 更新后重复这一步：下载新 IPA → 注入同一个 dylib → 签名安装。
 
-### 3. 配置（可选）
+### 3. 设置
 
-默认值开箱可用：CarPlay 和蓝牙都会触发，任何蓝牙设备都算。想收紧的话，把 `CodaAutoPlay.plist` 放到下面任一位置：
+进 Coda 的「设置」页，左上角会多一个 **「车载播放」** 按钮，点进去：
 
-- App 沙盒的 `Documents/CodaAutoPlay.plist`（优先级高，能改就不用重签）
-- `Payload/Coda.app/CodaAutoPlay.plist`（打包 IPA 时塞进去）
+| 位置 | 内容 |
+| --- | --- |
+| 自动播放 | `CarPlay 接入时自动播放`、`车载蓝牙接入时自动播放` 两个独立开关 |
+| 蓝牙触发方式 | `所有蓝牙设备都播放` / `仅白名单内的蓝牙`，二选一（打勾） |
+| 车机蓝牙白名单 | 列表逐条显示，左滑删除；底部两行：`添加当前设备`（把现在连着的设备名一键加进去）、`手动添加…`（自己输入片段） |
+
+设置存在 App 的 `NSUserDefaults` 里，点开关即时写入，不需要重启 App 或重打包。注意：自签重装会清空沙盒，白名单会丢——重装后重新加一次即可。
+
+白名单是按 `portName` 做**不区分大小写的包含匹配**，写 `Car`、`BMW`、`大众` 这类片段都行。页脚会显示当前音频输出的设备名和类型，方便你照着填。
+
+**为什么要单独给蓝牙做白名单**：因为无线 CarPlay 一定是先建立蓝牙连接（HFP）再切到 `carAudio`。如果你的车机蓝牙和家里音箱、耳机共用一个名字前缀，白名单能防止“上车前戴耳机”这种误触发。
+
+可选的高级项仍可通过 `CodaAutoPlay.plist` 覆盖（放在 `Payload/Coda.app/CodaAutoPlay.plist`，打包时塞进去），只影响两个时间参数：
 
 ```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>autoPlayCarPlay</key>    <true/>   <!-- CarPlay 接入时自动播放 -->
-    <key>autoPlayBluetooth</key>  <true/>   <!-- 蓝牙接入时自动播放 -->
-    <key>bluetoothAnyDevice</key> <true/>   <!-- 关掉后只认白名单 -->
-    <key>bluetoothWhitelist</key>
-    <array>
-        <string>Car</string>
-    </array>
-    <key>autoPlayOnLaunch</key>   <false/>  <!-- 冷启动时也补判一次当前路由 -->
-    <key>settleDelay</key>        <real>1.5</real>  <!-- 等路由抖完再播放，秒 -->
-    <key>cooldown</key>           <real>30</real>   <!-- 两次触发的最小间隔，秒 -->
-    <key>showAlert</key>          <false/>  <!-- 触发时弹窗，调试用 -->
-</dict>
-</plist>
+<key>settleDelay</key> <real>1.5</real>  <!-- 等路由抖完再播放，秒 -->
+<key>cooldown</key>    <real>30</real>   <!-- 两次触发的最小间隔，秒 -->
 ```
-
-（XML 里不能写注释时把上面 `<!-- -->` 去掉即可，仓库根的 `CodaAutoPlay.plist` 是一份可直接用的成品。）
-
-白名单是按 `portName` 做**不区分大小写的包含匹配**，写 `Car`、`BMW`、`大众` 这类片段都行。
 
 ### 4. 排查
 
-日志写在 `Documents/CodaAutoPlay.log`，同时走 `NSLog`。没有越狱时用 Xcode 的 Devices 窗口连 USB 看 console 最方便；临时调试也可以把 `showAlert` 打开，触发时直接弹窗告诉你它看到了什么。
+日志写在 `Documents/CodaAutoPlay.log`，同时走 `NSLog`，每次判断是触发还是跳过都会记一行原因（开关关着 / 不在白名单 / 本次已触发 / 别的 App 在放）。没有越狱时用 Xcode 的 Devices 窗口连 USB 看 console 最方便。
 
 ## 原理
 
 ```
-AVAudioSessionRouteChangeNotification (reason == NewDeviceAvailable)
+AVAudioSessionRouteChangeNotification
         │
-        ├─ portType == carAudio              → 车机
-        └─ portType == bluetoothA2DP/HFP/LE  → 蓝牙（可查白名单）
-        │
-        ├─ 同一次连接已处理过？→ 丢弃
-        ├─ 延迟 settleDelay 秒（避开 HFP→A2DP 抖动）
-        └─ MediaRemote：
-             ├─ 查询 Now Playing 是不是自己
-             ├─ 别的 App 正在放 → 放弃
-             └─ MRMediaRemoteSendCommand(kMRPlay)
-                        ↓
-                 Coda 的远程指令处理 → 恢复上次歌曲与进度
+        ├─ oldDeviceUnavailable  → 本次会话标记清零（可以重新触发）
+        └─ newDeviceAvailable
+              ├─ portType == carAudio              → 看 CarPlay 开关
+              └─ portType == bluetoothA2DP/HFP/LE  → 看蓝牙开关 + 白名单
+              │
+              ├─ 本次会话已触发过？→ 丢弃（解决蓝牙→CarPlay 连播两次）
+              ├─ 延迟 settleDelay 秒（避开 HFP→A2DP 抖动）
+              └─ MediaRemote：
+                   ├─ 查询 Now Playing 是不是自己
+                   ├─ 别的 App 正在放 → 放弃
+                   └─ MRMediaRemoteSendCommand(kMRPlay)
+                              ↓
+                       Coda 的远程指令处理 → 恢复上次歌曲与进度
 ```
+
+设置页入口（照抄 CodaTweak 的思路）：Coda 的设置页是 SwiftUI，插不进一行列表，所以挂一个 `UIBarButtonItem` 到设置页的 `navigationItem.leftBarButtonItems`，点击 `push` 一个自己的 `UITableViewController`。定位设置页靠标题含「设置」，定位不到时退而在可见导航栏上贴一个按钮（tag 9101）。
 
 之所以不 hook Coda 内部：它是纯 Swift 的 `final class`，方法走直接调用，只能按符号名打补丁，一旦上游重构就全废。而上面这两个接口是 Apple 的，Coda 怎么改都不影响。
 
