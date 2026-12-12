@@ -465,6 +465,20 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 @property (nonatomic, strong) NSMutableArray<NSString *> *devices;
 @end
 
+// 歌词模块在另一个编译单元（CodaTweak.m）里，这里只声明用到的接口。
+@interface CodaLyricCenter : NSObject
++ (instancetype)shared;
+- (BOOL)switchOn;
+- (void)setSwitchOn:(BOOL)on;
+- (NSUInteger)cacheCount;
+- (void)clearCache;
+@end
+
+static CodaLyricCenter *CAPLyricCenter(void) {
+    if (!NSClassFromString(@"CodaLyricCenter")) { return nil; }
+    return [CodaLyricCenter shared];
+}
+
 @implementation CAPSettingsViewController
 
 - (instancetype)init {
@@ -491,6 +505,11 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+/// 作为根页面时用的「完成」按钮回调
+- (void)dismissSelf {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return 4;
 }
@@ -498,8 +517,9 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
         case 0: return 3;                              // CarPlay / 蓝牙 / 后台保活
-        case 1: return 2;                              // 所有设备 / 仅白名单
-        case 2: return self.devices.count + 2;         // 白名单 + 添加当前设备 + 手动添加
+        case 1: return 3;                              // 车载歌词开关 / 歌词设置 / 清空缓存
+        case 2: return 2;                              // 所有设备 / 仅白名单
+        case 3: return self.devices.count + 2;         // 白名单 + 添加当前设备 + 手动添加
         default: return 0;
     }
 }
@@ -507,8 +527,9 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
         case 0: return @"自动播放";
-        case 1: return @"蓝牙触发方式";
-        case 2: return @"车机蓝牙白名单";
+        case 1: return @"车载歌词";
+        case 2: return @"蓝牙触发方式";
+        case 3: return @"车机蓝牙白名单";
         default: return nil;
     }
 }
@@ -518,8 +539,10 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
         case 0:
             return @"接上车机后自动继续上次播放的那首歌和进度。Coda 需要还在运行，被系统彻底结束掉时无法唤起。\n\n「锁屏/后台保活」会在后台放一段听不见的静音，让进程不被系统冻结——关掉它，锁屏后断开蓝牙再连上大概率收不到通知，也就不会自动播放。代价是后台会一直有一点待机耗电。";
         case 1:
-            return @"无线 CarPlay 会先连上车机蓝牙再切到 CarPlay，这两种接入只算一次，不会重复播放。选「仅白名单」时，只有名字匹配下面列表的蓝牙才会触发。";
+            return @"打开后，锁屏“正在播放”卡片上会显示正在唱的这一句。「歌词设置」里可以调显示位置、来源、快慢；「清空歌词缓存」会把本地存下的歌词全部删掉，下次重新联网查。";
         case 2:
+            return @"无线 CarPlay 会先连上车机蓝牙再切到 CarPlay，这两种接入只算一次，不会重复播放。选「仅白名单」时，只有名字匹配下面列表的蓝牙才会触发。";
+        case 3:
             return [NSString stringWithFormat:@"匹配规则：包含即可，不区分大小写。\n当前输出：%@", CAPCurrentOutputDescription()];
         default:
             return nil;
@@ -555,6 +578,31 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
     }
 
     if (indexPath.section == 1) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"车载歌词显示";
+            UISwitch *toggle = [[UISwitch alloc] init];
+            CodaLyricCenter *lyric = CAPLyricCenter();
+            toggle.on = lyric ? lyric.switchOn : NO;
+            toggle.enabled = (lyric != nil);
+            toggle.tag = 103;
+            [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            return cell;
+        }
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        if (indexPath.row == 1) {
+            cell.textLabel.text = @"歌词设置";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            NSUInteger count = CAPLyricCenter().cacheCount;
+            cell.textLabel.text = count ? [NSString stringWithFormat:@"清空歌词缓存（%lu 首）", (unsigned long)count]
+                                        : @"清空歌词缓存（暂无缓存）";
+            cell.textLabel.textColor = [UIColor systemRedColor];
+        }
+        return cell;
+    }
+
+    if (indexPath.section == 2) {
         BOOL anyRow = (indexPath.row == 0);
         BOOL selected = anyRow ? CAPBoolValue(kKeyAnyDevice, YES) : !CAPBoolValue(kKeyAnyDevice, YES);
         cell.textLabel.text = anyRow ? @"所有蓝牙设备都播放" : @"仅白名单内的蓝牙";
@@ -563,7 +611,7 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
         return cell;
     }
 
-    if (indexPath.section == 2) {
+    if (indexPath.section == 3) {
         if (indexPath.row < (NSInteger)self.devices.count) {
             cell.textLabel.text = self.devices[indexPath.row];
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -588,6 +636,12 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 }
 
 - (void)toggleChanged:(UISwitch *)sender {
+    if (sender.tag == 103) {
+        CodaLyricCenter *lyric = CAPLyricCenter();
+        [lyric setSwitchOn:sender.on];
+        CAPLog(@"设置页：车载歌词显示 = %@", sender.on ? @"开" : @"关");
+        return;
+    }
     NSString *key = nil;
     switch (sender.tag) {
         case 100: key = kKeyCarPlay; break;
@@ -611,7 +665,7 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    return indexPath.section == 2 && indexPath.row < (NSInteger)self.devices.count;
+    return indexPath.section == 3 && indexPath.row < (NSInteger)self.devices.count;
 }
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle
@@ -626,16 +680,57 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 
     if (indexPath.section == 1) {
-        BOOL anyDevice = (indexPath.row == 0);
-        [[NSUserDefaults standardUserDefaults] setBool:anyDevice forKey:kKeyAnyDevice];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-        CAPLog(@"设置页：蓝牙触发方式 = %@", anyDevice ? @"所有设备" : @"仅白名单");
-        [tableView reloadSections:[NSIndexSet indexSetWithIndex:1]
-                 withRowAnimation:UITableViewRowAnimationNone];
+        if (indexPath.row == 1) {                       // 歌词设置
+            Class lyricPage = NSClassFromString(@"CodaPluginSettingsViewController");
+            if (!lyricPage) {
+                CAPShowAlert(@"歌词模块不可用", @"这个 dylib 里没有带歌词模块。");
+                return;
+            }
+            UIViewController *page = [[lyricPage alloc] init];
+            if (self.navigationController) {
+                [self.navigationController pushViewController:page animated:YES];
+            } else {
+                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+                [self presentViewController:nav animated:YES completion:nil];
+            }
+            return;
+        }
+        if (indexPath.row == 2) {                       // 清空歌词缓存
+            CodaLyricCenter *lyric = CAPLyricCenter();
+            NSUInteger count = lyric.cacheCount;
+            if (count == 0) {
+                CAPShowAlert(@"没有缓存", @"现在本地没有存任何歌词。");
+                return;
+            }
+            UIAlertController *alert =
+                [UIAlertController alertControllerWithTitle:@"清空歌词缓存"
+                                                    message:[NSString stringWithFormat:@"会删掉本地存的 %lu 首歌词，下次播放时重新联网查。", (unsigned long)count]
+                                             preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            __weak typeof(self) weakSelf = self;
+            [alert addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                [lyric clearCache];
+                CAPLog(@"设置页：清空歌词缓存（%lu 首）", (unsigned long)count);
+                [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:1]
+                                  withRowAnimation:UITableViewRowAnimationNone];
+            }]];
+            [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
         return;
     }
 
     if (indexPath.section == 2) {
+        BOOL anyDevice = (indexPath.row == 0);
+        [[NSUserDefaults standardUserDefaults] setBool:anyDevice forKey:kKeyAnyDevice];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        CAPLog(@"设置页：蓝牙触发方式 = %@", anyDevice ? @"所有设备" : @"仅白名单");
+        [tableView reloadSections:[NSIndexSet indexSetWithIndex:2]
+                 withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
+
+    if (indexPath.section == 3) {
         if (indexPath.row < (NSInteger)self.devices.count) {
             return;
         }
@@ -677,7 +772,7 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
     [self.devices addObject:name];
     CAPSetWhitelist(self.devices);
     CAPLog(@"设置页：白名单新增 %@", name);
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:2]
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:3]
                  withRowAnimation:UITableViewRowAnimationAutomatic];
 }
 
