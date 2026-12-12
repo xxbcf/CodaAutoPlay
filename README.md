@@ -1,98 +1,70 @@
-# CodaAutoPlay
+# CodaAutoPlay v1.4.0（锁屏歌词 + 车载自动播放 合并版）
 
-给 [Coda](https://github.com/LINKKDON/Coda)（原生 SwiftUI 音乐客户端，Bundle ID `wow.caicai.coda`）用的注入式 dylib：**打开 App 时，如果音频输出正走在车机或蓝牙上，就自动继续上次播放。**
+一个 dylib，两个功能，注入一次就行：
 
-不修改 Coda 源码，也不 hook 它的 Swift 类。Coda 每次更新，只要把同一个 dylib 重新注入新 IPA，本仓库不用跟着改。
+1. **锁屏歌词**（原 `CodaTweak` 的全部功能）
+2. **车载自动播放**（连上 CarPlay / 指定蓝牙时自动续播，带后台保活）
 
-## 它做什么
+注入目标：Coda（`wow.caicai.coda`，可执行文件 `CodaIOS`，iOS 16+）。
 
-- **打开 App 就检查一次路由**：冷启动、以及从后台切回前台的时候，读一下 `AVAudioSession` 当前输出。
-- **命中才播**：只有输出是 `carAudio`（CarPlay）或 `BluetoothA2DP/HFP/LE` 时才发播放指令，平时在手机上点开不会突然响。
-- **接着上次的播**：走 MediaRemote 发一条播放命令，由 Coda 自己的恢复逻辑接住，从上次的歌曲和进度继续。
-- **设置页开关**：Coda 设置页左上角「车载播放」，里面一个开关，改完立刻生效。
+## 用哪个文件
 
-## 它不做什么（这一版刻意砍掉了）
-
-- **不监听路由变化**：开车途中断开蓝牙再重连，这一版不会自动恢复播放。
-- **不做后台保活**：App 被系统冻结后不会自己醒过来。
-- **不做设备白名单**：判断依据只有“输出类型”，不区分是哪台车。
-
-这些场景交给**快捷指令自动化**处理：给 Coda 配一条「蓝牙连上车机 → 打开 App」的自动化。你上车点亮屏幕、点一下弹出的提示解锁进入 Coda，dylib 在启动时判定路由并播放。
-
-## 使用
-
-### 1. 拿到 dylib
-
-产物文件名带版本号，版本号来自仓库根的 `VERSION` 文件，例如 `CodaAutoPlay-v1.3.0.dylib`。
-
-- **Release**：仓库 Releases 里每个版本挂着一份对应文件名的 dylib，点开就下。
-- **GitHub Actions**：Actions → 最新一次 `Build dylib` → Artifacts。
-- **本地编译**（需要 macOS + Xcode）：`./build.sh`，或 `VERSION=1.3.1 ./build.sh` 临时指定版本。
-
-### 2. 注入
-
-全能签等自签工具里导入 Coda 的**未签名 IPA**，添加 dylib 注入。注入路径要和文件名一致：
+下载 Release 里的 `CodaAutoPlay-v1.4.0.dylib`，用全能签注入时**路径要写成**：
 
 ```
-注入路径：@executable_path/Frameworks/CodaAutoPlay-v1.3.0.dylib
+Frameworks/CodaAutoPlay-v1.4.0.dylib
 ```
 
-dylib 的 install_name 与文件名保持一致，替换成你实际下载的那个名字即可。签名安装。
+（dylib 里写死了自己的 `install_name`，文件名改了就对不上，注入后闪退。）
 
-dylib 是 arm64，最低 iOS 16.0，和 Coda 的要求一致。
+## 设置入口在哪里
 
-### 3. 配快捷指令自动化
+Coda 内 `设置` 页 → 左上角 **「锁屏歌词」** 按钮 → 打开插件设置页：
 
-1. 快捷指令 → 自动化 → 新建 → 「蓝牙」，选你的车机设备。
-2. 动作加「打开 App」，选 Coda。
-3. 关掉「运行前询问」，选立即运行。
+- 第 1 段：锁屏歌词开关 + 歌词状态
+- 第 2 段：歌词显示在歌名行 / 副标题行
+- 第 3 段：歌词来源与顺序
+- 第 4 段：歌词快慢微调
+- 第 5 段（新增）：**「车载自动播放」** → 点进去是本插件的车载设置页
 
-锁屏状态下系统不会直接把 App 拉到前台，通常需要你点亮屏幕、点一下通知/提示、解锁后才进入 Coda —— 进去的那一刻 dylib 判定路由，开始播放。
+## 车载自动播放怎么工作
 
-### 4. 排查
+- 监听 `AVAudioSessionRouteChangeNotification`：新设备接入时判断是 `carAudio`（CarPlay）还是蓝牙（A2DP/HFP/LE），命中开关就发 `MediaRemote` 播放指令。
+- 如果别的 App 正在播，不会抢；Coda 不是 Now Playing 时会先申请一次。
+- 一次“上车”只触发一次（无线 CarPlay 会先连蓝牙再切 carAudio，两个通知算一次）。
+- 冷却时间 30 秒，防抖。
+- **后台保活**：进后台或在车机/蓝牙上断开时，放一段听不见的静音循环，让进程不被系统挂起 —— 否则锁屏后 Coda 一暂停、音频会话释放，蓝牙重连的通知根本送不到。
+- **v1.4.0 新增**：被电话/短视频等打断后，中断结束时自动恢复保活（以前会悄悄失效）。
+- **v1.4.0 新增**：App 启动 / 回前台时再判一次当前输出，若是车机或蓝牙就补一次播放（保活没顶住时的兜底）。
 
-日志写在 `Documents/CodaAutoPlay.log`，同时走 `NSLog`。每次打开 App 都会记一行判定结果，比如：
+## 设置项
 
-```
-已加载 v1.3.0（打开 App 自动播放 开）
-冷启动：当前输出 车机名 · 蓝牙
-已发送播放指令（冷启动 → 车机/蓝牙），返回值 1
-```
+| 键 | 说明 | 默认 |
+| --- | --- | --- |
+| `CodaAutoPlay.autoPlayCarPlay` | CarPlay 接入自动播放 | 开 |
+| `CodaAutoPlay.autoPlayBluetooth` | 蓝牙接入自动播放 | 开 |
+| `CodaAutoPlay.bluetoothAnyDevice` | 所有蓝牙设备 / 仅白名单 | 所有设备 |
+| `CodaAutoPlay.bluetoothWhitelist` | 白名单（设备名包含即命中） | 空 |
+| `CodaAutoPlay.keepAlive` | 锁屏/后台保活 | 开 |
+| `CodaAutoPlay.settleDelay` | 接入后延迟秒数 | 1.5 |
+| `CodaAutoPlay.cooldown` | 两次触发最小间隔 | 30 |
 
-如果写的是「不是车机也不是蓝牙，不播放」，说明启动那一瞬间音频还走在扬声器上；如果是「别的 App 正在播放，不打断」，说明 Apple Music 之类抢了 Now Playing。
-
-## 原理
-
-```
-App 启动 / 回到前台
-      │
-      ├─ 设置页开关是否打开？
-      ├─ 激活 AVAudioSession，读 currentRoute
-      ├─ 是 carAudio / bluetoothA2DP / HFP / LE ？
-      │      ├─ 否 → 什么都不做
-      │      └─ 是 → 等 1.2 秒（避开启动瞬间的路由抖动）
-      └─ MediaRemote：
-             ├─ 查询 Now Playing 是不是自己
-             ├─ 别家正在放 → 放弃，不抢
-             └─ MRMediaRemoteSendCommand(kMRPlay)
-                        ↓
-                 Coda 恢复上次歌曲与进度
-```
-
-之所以不 hook Coda 内部：它是纯 Swift 的 `final class`，方法走直接调用，只能按符号名打补丁，上游一重构就全废。上面这两个接口是 Apple 的，Coda 怎么改都不影响。
-
-MediaRemote 是私有框架，通过 `dlopen` / `dlsym` 动态取符号，不产生硬链接依赖。
+日志：`Documents/CodaAutoPlay.log`
 
 ## 已知限制
 
-- **上滑强退后无法被拉起**：iOS 不允许把用户主动强退的 App 重新唤起，播放指令也没有接收方。要它工作，Coda 得在后台活着。
-- **改不了随机播放状态**：外部只能发播放/暂停，控制不了 Coda 内部的 shuffle。
-- **CarPlay 里不会出现 Coda**：自签重签会丢掉 CarPlay entitlement，它只能作为手机 App 被打开。
+- Coda 被上滑强退后无法被拉起，所有自动播放都依赖“进程还活着”。
+- 自签会丢 CarPlay entitlement，Coda 不会出现在车机界面里，但“蓝牙/CarPlay 接入 → 手机端自动播”照常有效。
+- 刷抖音等会让保活中断，v1.4.0 已能在中断结束后自动恢复。
+- 蓝牙模式选“所有设备”时，连蓝牙耳机也会触发。
 
-## 免责
+## 构建
 
-仅供个人自用与研究。使用私有框架、注入第三方 App、自签安装均可能导致账号或设备风险，后果自负。Coda 以 AGPL-3.0 发布，本项目只做运行时注入，不包含其任何源码。
+本地 macOS 或 Codemagic（`codemagic.yaml`）：
 
-## License
+```bash
+./build.sh            # 读 VERSION 文件
+VERSION=1.4.0 ./build.sh
+```
 
-MIT
+产物：`CodaAutoPlay-v<版本>.dylib`，编译两个源文件 `CodaAutoPlay.m` + `CodaTweak.m`，`-DCAP_MERGED=1` 关闭本插件自带的入口按钮（只留「锁屏歌词」一个入口）。
