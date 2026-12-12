@@ -282,6 +282,8 @@ typedef void (^CodaSourceDone)(NSArray<CodaLyricLine *> *lines, NSString *source
 - (BOOL)switchOn;
 - (NSString *)statusText;
 - (NSDictionary *)infoByApplyingLine:(NSDictionary *)info;
+- (void)clearCache;
+- (NSUInteger)cacheCount;
 @end
 
 static void CodaWriteNowPlaying(NSDictionary *info) {
@@ -471,7 +473,10 @@ static NSString *CodaCachePath(void) {
 }
 
 - (void)saveCache {
-    if (self.cache.count == 0) return;
+    if (self.cache.count == 0) {
+        [[NSFileManager defaultManager] removeItemAtPath:CodaCachePath() error:NULL];
+        return;
+    }
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *entry in self.cache) {
         NSArray<CodaLyricLine *> *lines = entry[@"lines"];
@@ -490,6 +495,17 @@ static NSString *CodaCachePath(void) {
     }
     NSData *data = [NSJSONSerialization dataWithJSONObject:out options:0 error:NULL];
     if (data.length > 0) [data writeToFile:CodaCachePath() atomically:YES];
+}
+
+/// 清空歌词缓存（内存 + Caches/CodaLyricCache.json）
+- (void)clearCache {
+    [self.cache removeAllObjects];
+    [[NSFileManager defaultManager] removeItemAtPath:CodaCachePath() error:NULL];
+}
+
+/// 缓存里有几首歌
+- (NSUInteger)cacheCount {
+    return self.cache.count;
 }
 
 - (void)remember:(NSArray<CodaLyricLine *> *)lines title:(NSString *)title {
@@ -1305,7 +1321,7 @@ static id CodaJSONFromLooseData(NSData *data) {
 
 @end
 
-#pragma mark - 插件设置页（进 Coda 设置 → 左上角「锁屏歌词」）
+#pragma mark - 歌词设置页（车载播放 →「歌词设置」）
 
 @interface CodaPluginSettingsViewController : UITableViewController
 @property (nonatomic, strong) NSMutableArray<NSString *> *sourceKeys;
@@ -1316,7 +1332,7 @@ static id CodaJSONFromLooseData(NSData *data) {
 - (instancetype)init {
     self = [super initWithStyle:UITableViewStyleGrouped];
     if (!self) return nil;
-    self.title = @"CodaLyric";
+    self.title = @"歌词设置";
     _sourceKeys = [[[CodaLyricCenter shared] sourceOrder] mutableCopy];
     return self;
 }
@@ -1328,7 +1344,6 @@ static id CodaJSONFromLooseData(NSData *data) {
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"CodaSourceCell"];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"CodaOffsetCell"];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"CodaLineModeCell"];
-    [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"CodaAutoPlayEntryCell"];
     self.tableView.allowsSelectionDuringEditing = NO;
     self.navigationItem.rightBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"排序"
@@ -1394,13 +1409,12 @@ static id CodaJSONFromLooseData(NSData *data) {
 
 #pragma mark 表格
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 5; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 4; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return 2;
     if (section == 1) return 2;      // 歌词位置：歌名行 / 副标题行
     if (section == 3) return 4;      // 当前偏移 / 快一点 / 慢一点 / 还原
-    if (section == 4) return 1;      // 车载自动播放入口
     return (NSInteger)self.sourceKeys.count;
 }
 
@@ -1408,7 +1422,6 @@ static id CodaJSONFromLooseData(NSData *data) {
     if (section == 0) return @"锁屏歌词";
     if (section == 1) return @"歌词显示在";
     if (section == 3) return @"歌词快慢（每次 0.5 秒）";
-    if (section == 4) return @"车载自动播放";
     return @"歌词来源（从上往下依次查询）";
 }
 
@@ -1424,10 +1437,6 @@ static id CodaJSONFromLooseData(NSData *data) {
     if (section == 3) {
         return @"歌词比人声先出来（抢拍）就点「慢一点」，比人声后出来（跟不上）就点「快一点」。"
                @"点一下改 0.5 秒，改完立刻生效；「还原」把偏移清零。";
-    }
-    if (section == 4) {
-        return @"连上车机（CarPlay）或指定蓝牙设备时自动续播。"
-               @"进后台会保持一段静音循环，锁屏状态下也能响应蓝牙重连。";
     }
     return @"点右上角「排序」可以拖动调整先后；第一个源没查到就自动换下一个。"
            @"关掉的源不参与查询；全关掉就查不到歌词了。";
@@ -1508,20 +1517,6 @@ static id CodaJSONFromLooseData(NSData *data) {
         return cell;
     }
 
-    if (indexPath.section == 4) {
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"CodaAutoPlayEntryCell"
-                                                               forIndexPath:indexPath];
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        cell.textLabel.text = @"车载自动播放";
-        cell.textLabel.numberOfLines = 1;
-        cell.textLabel.font = [UIFont systemFontOfSize:17];
-        cell.textLabel.textColor = [UIColor labelColor];
-        cell.detailTextLabel.text = nil;
-        cell.accessoryView = nil;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return cell;
-    }
-
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"CodaSourceCell"
                                                            forIndexPath:indexPath];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -1561,23 +1556,6 @@ static id CodaJSONFromLooseData(NSData *data) {
                       withRowAnimation:UITableViewRowAnimationNone];
         return;
     }
-    if (indexPath.section == 4) {
-        // 车载自动播放（CodaAutoPlay.m 里那个页面）
-        Class settingsClass = NSClassFromString(@"CAPSettingsViewController");
-        if (!settingsClass) {
-            UIAlertController *alert =
-                [UIAlertController alertControllerWithTitle:@"车载自动播放不可用"
-                                                    message:@"这个 dylib 里没有带车载模块。"
-                                             preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-            [self presentViewController:alert animated:YES completion:nil];
-            return;
-        }
-        UIViewController *page = [[settingsClass alloc] init];
-        page.title = @"车载自动播放";
-        [self.navigationController pushViewController:page animated:YES];
-        return;
-    }
     if (indexPath.section != 3) return;
     CodaLyricCenter *center = [CodaLyricCenter shared];
     if (indexPath.row == 1) {
@@ -1615,7 +1593,7 @@ static id CodaJSONFromLooseData(NSData *data) {
 
 @end
 
-#pragma mark - 设置页入口（「锁屏歌词」按钮）
+#pragma mark - 设置页入口（「车载播放」按钮）
 
 /// Coda 的设置页是 SwiftUI 写的，dylib 插不进它的一行列表，
 /// 所以入口做成设置页左上角的一个按钮 —— 点进去是上面那个页面。
@@ -1658,11 +1636,11 @@ static id CodaJSONFromLooseData(NSData *data) {
         UINavigationItem *navItem = settingsVC.navigationItem;
         BOOL hasButton = NO;
         for (UIBarButtonItem *item in navItem.leftBarButtonItems) {
-            if ([item.title isEqualToString:@"锁屏歌词"]) { hasButton = YES; break; }
+            if ([item.title isEqualToString:@"车载播放"]) { hasButton = YES; break; }
         }
         if (!hasButton) {
             UIBarButtonItem *entry =
-                [[UIBarButtonItem alloc] initWithTitle:@"锁屏歌词"
+                [[UIBarButtonItem alloc] initWithTitle:@"车载播放"
                                                  style:UIBarButtonItemStylePlain
                                                 target:self
                                                 action:@selector(entryTapped:)];
@@ -1723,6 +1701,8 @@ static id CodaJSONFromLooseData(NSData *data) {
 - (BOOL)isSettingsPage:(UIViewController *)vc {
     if (!vc) return NO;
     if ([vc isKindOfClass:[CodaPluginSettingsViewController class]]) return NO;
+    // 插件自己的两个页面不算“设置页”，否则会在自己的页面上再贴一个入口按钮。
+    if ([NSStringFromClass([vc class]) isEqualToString:@"CAPSettingsViewController"]) return NO;
     if ([vc isKindOfClass:[UINavigationController class]]) return NO;
     NSString *navTitle = vc.navigationItem.title;
     if (navTitle && [navTitle containsString:@"设置"]) return YES;
@@ -1811,11 +1791,11 @@ static id CodaJSONFromLooseData(NSData *data) {
         if (sub.tag == 9001) return;
     }
     for (UIBarButtonItem *item in bar.topItem.leftBarButtonItems) {
-        if ([item.title isEqualToString:@"锁屏歌词"]) return;
+        if ([item.title isEqualToString:@"车载播放"]) return;
     }
     UIButton *entry = [UIButton buttonWithType:UIButtonTypeSystem];
     entry.tag = 9001;
-    [entry setTitle:@"锁屏歌词" forState:UIControlStateNormal];
+    [entry setTitle:@"车载播放" forState:UIControlStateNormal];
     entry.titleLabel.font = [UIFont systemFontOfSize:17];
     [entry addTarget:self action:@selector(entryTapped:) forControlEvents:UIControlEventTouchUpInside];
     [entry sizeToFit];
@@ -1855,19 +1835,39 @@ static id CodaJSONFromLooseData(NSData *data) {
                    dispatch_get_main_queue(), ^{
         self->_opening = NO;
     });
+
+    // 插件以「车载播放」为主页：入口直接进车载播放，歌词设置是它的子页。
+    UIViewController *root = nil;
+    Class carClass = NSClassFromString(@"CAPSettingsViewController");
+    if (carClass) {
+        root = [[carClass alloc] init];
+    } else {
+        root = [[CodaPluginSettingsViewController alloc] init];
+    }
+
     UIViewController *settingsVC = [self findSettingsViewController];
     if (settingsVC && settingsVC.navigationController) {
-        [settingsVC.navigationController pushViewController:[[CodaPluginSettingsViewController alloc] init]
-                                                   animated:YES];
+        [settingsVC.navigationController pushViewController:root animated:YES];
         return;
     }
     // 没有导航栈：弹一个自己的导航控制器
-    CodaPluginSettingsViewController *page = [[CodaPluginSettingsViewController alloc] init];
-    page.navigationItem.leftBarButtonItem =
-        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                                                     target:page
-                                                     action:@selector(dismissSettingsPage)];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    if (![root isKindOfClass:[CodaPluginSettingsViewController class]]) {
+        // 车载页自己有 dismiss 能力，这里给它配一个「完成」
+        SEL dismissSel = NSSelectorFromString(@"dismissSelf");
+        if ([root respondsToSelector:dismissSel]) {
+            root.navigationItem.leftBarButtonItem =
+                [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                             target:root
+                                                             action:dismissSel];
+        }
+    } else {
+        CodaPluginSettingsViewController *page = (CodaPluginSettingsViewController *)root;
+        page.navigationItem.leftBarButtonItem =
+            [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                         target:page
+                                                         action:@selector(dismissSettingsPage)];
+    }
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
     UIViewController *top = settingsVC;
     if (!top) {
         UIWindow *key = [UIApplication sharedApplication].keyWindow;
