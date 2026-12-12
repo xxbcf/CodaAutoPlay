@@ -22,28 +22,30 @@
 
 ### 1. 拿到 dylib
 
+产物文件名带版本号，版本号来自仓库根的 `VERSION` 文件，例如 `CodaAutoPlay-v1.2.1.dylib`。
+
 两种方式，任选：
 
-- **GitHub Actions**：仓库的 Actions 页面 → 最新一次 `Build dylib` → 页面底部 Artifacts → 下载 `CodaAutoPlay-dylib.zip`，解压得到 `CodaAutoPlay.dylib`。
+- **GitHub Actions**：仓库的 Actions 页面 → 最新一次 `Build dylib` → 页面底部 Artifacts → 下载 `CodaAutoPlay-dylib.zip`，解压得到对应版本号的 dylib。
+- **Release**：仓库 Releases 里每个版本都挂着一份对应文件名的 dylib，点开就下。
 - **本地编译**（需要 macOS + Xcode）：
 
   ```bash
-  ./build.sh
+  ./build.sh              # 用 VERSION 文件里的版本号
+  VERSION=1.3.0 ./build.sh  # 或者临时指定
   ```
-
-打 tag（`v1.0.0` 这种）会额外把 dylib 挂到 Release 里。
 
 ### 2. 注入
 
-全能签等自签工具里导入 Coda 的**未签名 IPA**，添加 dylib 注入：
+全能签等自签工具里导入 Coda 的**未签名 IPA**，添加 dylib 注入。注入路径要和文件名一致，比如这一版：
 
 ```
-注入路径：@executable_path/Frameworks/CodaAutoPlay.dylib
+注入路径：@executable_path/Frameworks/CodaAutoPlay-v1.2.1.dylib
 ```
 
 签名安装即可。dylib 是 arm64，最低 iOS 16.0，和 Coda 的要求一致。
 
-Coda 更新后重复这一步：下载新 IPA → 注入同一个 dylib → 签名安装。
+Coda 更新后重复这一步：下载新 IPA → 注入同一个（或更新版本的）dylib → 签名安装。dylib 的 install_name 与文件名保持一致，所以注入路径照着当前文件名抄就行。
 
 ### 3. 设置
 
