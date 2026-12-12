@@ -23,25 +23,25 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
 
-      - name: Build CodaAutoPlay.dylib
+      - name: Build dylib
         run: bash build.sh
 
       - name: Show binary info
         run: |
-          file CodaAutoPlay.dylib
-          xcrun dwarfdump --uuid CodaAutoPlay.dylib || true
-          otool -L CodaAutoPlay.dylib
+          file CodaAutoPlay-v*.dylib
+          xcrun dwarfdump --uuid CodaAutoPlay-v*.dylib || true
+          otool -L CodaAutoPlay-v*.dylib
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: CodaAutoPlay-dylib
-          path: CodaAutoPlay.dylib
+          path: CodaAutoPlay-v*.dylib
           if-no-files-found: error
 
       - name: Attach to release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: CodaAutoPlay.dylib
+          files: CodaAutoPlay-v*.dylib
           generate_release_notes: true
