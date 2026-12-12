@@ -24,6 +24,7 @@ static NSString *const kKeyCarPlay      = @"CodaAutoPlay.autoPlayCarPlay";
 static NSString *const kKeyBluetooth    = @"CodaAutoPlay.autoPlayBluetooth";
 static NSString *const kKeyAnyDevice    = @"CodaAutoPlay.bluetoothAnyDevice";
 static NSString *const kKeyWhitelist    = @"CodaAutoPlay.bluetoothWhitelist";
+static NSString *const kKeyKeepAlive    = @"CodaAutoPlay.keepAlive";
 static NSString *const kKeySettleDelay  = @"CodaAutoPlay.settleDelay";
 static NSString *const kKeyCooldown     = @"CodaAutoPlay.cooldown";
 
@@ -112,6 +113,7 @@ static void CAPSetWhitelist(NSArray<NSString *> *list) {
 @property (nonatomic) BOOL autoPlayCarPlay;
 @property (nonatomic) BOOL autoPlayBluetooth;
 @property (nonatomic) BOOL anyBluetoothDevice;
+@property (nonatomic) BOOL keepAlive;
 @property (nonatomic) NSTimeInterval settleDelay;
 @property (nonatomic) NSTimeInterval cooldown;
 @property (nonatomic, copy) NSArray<NSString *> *whitelist;
@@ -125,6 +127,7 @@ static CAPConfig *CAPLoadConfig(void) {
     config.autoPlayCarPlay   = CAPBoolValue(kKeyCarPlay, YES);
     config.autoPlayBluetooth = CAPBoolValue(kKeyBluetooth, YES);
     config.anyBluetoothDevice = CAPBoolValue(kKeyAnyDevice, YES);
+    config.keepAlive = CAPBoolValue(kKeyKeepAlive, YES);
     config.settleDelay = CAPDoubleValue(kKeySettleDelay, 1.5);
     config.cooldown    = CAPDoubleValue(kKeyCooldown, 30.0);
     config.whitelist   = CAPWhitelist();
@@ -260,6 +263,110 @@ static void CAPFirePlayback(NSString *reasonText) {
     });
 }
 
+#pragma mark - 后台保活
+
+// 锁屏后 Coda 一旦暂停，音频会话释放，进程就被系统挂起 —— 这时蓝牙重连的路由通知
+// 根本送不到进程里，自然也就不会自动播放。所以进后台时放一段听不见的静音循环，
+// 让进程一直活着；触发播放成功、或回到前台、或超时就关掉。
+
+static AVAudioPlayer *gKeepAlivePlayer = nil;
+static UIBackgroundTaskIdentifier gKeepAliveTask = UIBackgroundTaskInvalid;
+static NSTimer *gKeepAliveTimeout = nil;
+
+static NSData *CAPSilentWAVData(void) {
+    // 8kHz / 单声道 / 16bit / 1 秒全零，够小，循环播放几乎不耗电。
+    uint32_t sampleRate = 8000;
+    uint32_t dataSize = sampleRate * 2;
+    uint32_t riffSize = 36 + dataSize;
+    uint32_t byteRate = sampleRate * 2;
+
+    NSMutableData *data = [NSMutableData data];
+    [data appendBytes:"RIFF" length:4];
+    [data appendBytes:&riffSize length:4];
+    [data appendBytes:"WAVEfmt " length:8];
+    uint32_t chunkSize = 16;
+    [data appendBytes:&chunkSize length:4];
+    uint16_t format = 1;                        // PCM
+    [data appendBytes:&format length:2];
+    uint16_t channels = 1;
+    [data appendBytes:&channels length:2];
+    [data appendBytes:&sampleRate length:4];
+    [data appendBytes:&byteRate length:4];
+    uint16_t blockAlign = 2;
+    [data appendBytes:&blockAlign length:2];
+    uint16_t bitsPerSample = 16;
+    [data appendBytes:&bitsPerSample length:2];
+    [data appendBytes:"data" length:4];
+    [data appendBytes:&dataSize length:4];
+    [data appendData:[NSMutableData dataWithLength:dataSize]];
+    return data;
+}
+
+static void CAPKeepAliveEndTask(void) {
+    if (gKeepAliveTask == UIBackgroundTaskInvalid) { return; }
+    [[UIApplication sharedApplication] endBackgroundTask:gKeepAliveTask];
+    gKeepAliveTask = UIBackgroundTaskInvalid;
+}
+
+static void CAPKeepAliveStop(NSString *reason) {
+    if (gKeepAliveTimeout) {
+        [gKeepAliveTimeout invalidate];
+        gKeepAliveTimeout = nil;
+    }
+    BOOL wasPlaying = gKeepAlivePlayer.isPlaying;
+    if (wasPlaying) { [gKeepAlivePlayer stop]; }
+    CAPKeepAliveEndTask();
+    if (wasPlaying) { CAPLog(@"后台保活关闭（%@）", reason); }
+}
+
+static void CAPKeepAliveStart(NSString *reason) {
+    if (!CAPBoolValue(kKeyKeepAlive, YES)) { return; }
+    if (gKeepAlivePlayer.isPlaying) { return; }
+
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    NSError *error = nil;
+    if (![session.category isEqualToString:AVAudioSessionCategoryPlayback]) {
+        [session setCategory:AVAudioSessionCategoryPlayback
+                        mode:AVAudioSessionModeDefault
+                     options:AVAudioSessionCategoryOptionMixWithOthers
+                       error:&error];
+        if (error) { CAPLog(@"保活设置会话类别失败：%@", error.localizedDescription); }
+    }
+    error = nil;
+    [session setActive:YES error:&error];
+    if (error) { CAPLog(@"保活激活会话失败：%@", error.localizedDescription); }
+
+    if (!gKeepAlivePlayer) {
+        NSError *playerError = nil;
+        gKeepAlivePlayer = [[AVAudioPlayer alloc] initWithData:CAPSilentWAVData() error:&playerError];
+        if (!gKeepAlivePlayer) {
+            CAPLog(@"保活初始化失败：%@", playerError.localizedDescription);
+            return;
+        }
+        gKeepAlivePlayer.numberOfLoops = -1;
+        gKeepAlivePlayer.volume = 0.0;
+        [gKeepAlivePlayer prepareToPlay];
+    }
+
+    BOOL ok = [gKeepAlivePlayer play];
+    CAPLog(@"后台保活开启（%@）：静音循环%@", reason, ok ? @"已启动" : @"启动失败");
+
+    if (gKeepAliveTask == UIBackgroundTaskInvalid) {
+        gKeepAliveTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"CodaAutoPlay"
+                                                                     expirationHandler:^{
+            CAPLog(@"后台任务时间到，交还系统");
+            CAPKeepAliveEndTask();
+        }];
+    }
+
+    if (gKeepAliveTimeout) { [gKeepAliveTimeout invalidate]; }
+    gKeepAliveTimeout = [NSTimer scheduledTimerWithTimeInterval:60 * 60
+                                                        repeats:NO
+                                                          block:^(NSTimer *timer) {
+        CAPKeepAliveStop(@"超过 60 分钟");
+    }];
+}
+
 #pragma mark - 路由变化
 
 // 一次“上车”只允许触发一次：无线 CarPlay 会先连蓝牙（HFP/A2DP）再切到 carAudio，
@@ -277,6 +384,9 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
         CAPLog(@"输出设备断开，重置本次会话状态");
         gSessionConsumed = NO;
         gGeneration++;
+        // 断开这一刻先把保活拉起来，否则 Coda 一暂停、会话一释放，进程就被挂起，
+        // 后面重连的通知就再也收不到了。
+        CAPKeepAliveStart(@"设备断开，等待重连");
         return;
     }
 
@@ -376,7 +486,7 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 2;                              // CarPlay / 蓝牙
+        case 0: return 3;                              // CarPlay / 蓝牙 / 后台保活
         case 1: return 2;                              // 所有设备 / 仅白名单
         case 2: return self.devices.count + 2;         // 白名单 + 添加当前设备 + 手动添加
         default: return 0;
@@ -395,7 +505,7 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     switch (section) {
         case 0:
-            return @"接上车机后自动继续上次播放的那首歌和进度。Coda 需要还在运行（前台或后台），被系统彻底结束掉时无法唤起。";
+            return @"接上车机后自动继续上次播放的那首歌和进度。Coda 需要还在运行，被系统彻底结束掉时无法唤起。\n\n「锁屏/后台保活」会在后台放一段听不见的静音，让进程不被系统冻结——关掉它，锁屏后断开蓝牙再连上大概率收不到通知，也就不会自动播放。代价是后台会一直有一点待机耗电。";
         case 1:
             return @"无线 CarPlay 会先连上车机蓝牙再切到 CarPlay，这两种接入只算一次，不会重复播放。选「仅白名单」时，只有名字匹配下面列表的蓝牙才会触发。";
         case 2:
@@ -414,6 +524,15 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
     cell.detailTextLabel.text = nil;
 
     if (indexPath.section == 0) {
+        if (indexPath.row == 2) {
+            cell.textLabel.text = @"锁屏/后台保活";
+            UISwitch *toggle = [[UISwitch alloc] init];
+            toggle.on = CAPBoolValue(kKeyKeepAlive, YES);
+            toggle.tag = 102;
+            [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            return cell;
+        }
         BOOL isCarPlayRow = (indexPath.row == 0);
         cell.textLabel.text = isCarPlayRow ? @"CarPlay 接入时自动播放" : @"车载蓝牙接入时自动播放";
         UISwitch *toggle = [[UISwitch alloc] init];
@@ -458,10 +577,26 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
 }
 
 - (void)toggleChanged:(UISwitch *)sender {
-    NSString *key = (sender.tag == 100) ? kKeyCarPlay : kKeyBluetooth;
+    NSString *key = nil;
+    switch (sender.tag) {
+        case 100: key = kKeyCarPlay; break;
+        case 101: key = kKeyBluetooth; break;
+        case 102: key = kKeyKeepAlive; break;
+        default: return;
+    }
     [[NSUserDefaults standardUserDefaults] setBool:sender.on forKey:key];
     [[NSUserDefaults standardUserDefaults] synchronize];
     CAPLog(@"设置页：%@ = %@", key, sender.on ? @"开" : @"关");
+
+    if (sender.tag == 102) {
+        if (sender.on) {
+            if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+                CAPKeepAliveStart(@"设置里刚打开");
+            }
+        } else {
+            CAPKeepAliveStop(@"设置里关掉了");
+        }
+    }
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -830,11 +965,33 @@ static void CAPInitialize(void) {
             CAPHandleRouteChange(note.userInfo);
         }];
 
+        [center addObserverForName:UIApplicationDidEnterBackgroundNotification
+                            object:nil
+                             queue:[NSOperationQueue mainQueue]
+                        usingBlock:^(NSNotification *note) {
+            // 只有当前正走在车机/蓝牙上才值得保活，普通拔耳机、外放听歌不折腾。
+            AVAudioSessionPortDescription *output = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
+            if (!output) { return; }
+            BOOL carOrBT = [output.portType isEqualToString:AVAudioSessionPortCarAudio] ||
+                           [output.portType isEqualToString:AVAudioSessionPortBluetoothA2DP] ||
+                           [output.portType isEqualToString:AVAudioSessionPortBluetoothHFP] ||
+                           [output.portType isEqualToString:AVAudioSessionPortBluetoothLE];
+            if (carOrBT) { CAPKeepAliveStart(@"App 进入后台"); }
+        }];
+
+        [center addObserverForName:UIApplicationWillEnterForegroundNotification
+                            object:nil
+                             queue:[NSOperationQueue mainQueue]
+                        usingBlock:^(NSNotification *note) {
+            CAPKeepAliveStop(@"回到前台");
+        }];
+
         CAPConfig *config = CAPLoadConfig();
-        CAPLog(@"已加载 v1.1.0（CarPlay %@，蓝牙 %@，蓝牙模式 %@）",
+        CAPLog(@"已加载 v1.2.0（CarPlay %@，蓝牙 %@，蓝牙模式 %@，保活 %@）",
                config.autoPlayCarPlay ? @"开" : @"关",
                config.autoPlayBluetooth ? @"开" : @"关",
-               config.anyBluetoothDevice ? @"所有设备" : @"仅白名单");
+               config.anyBluetoothDevice ? @"所有设备" : @"仅白名单",
+               config.keepAlive ? @"开" : @"关");
 
         dispatch_async(dispatch_get_main_queue(), ^{
             [[CAPSettingsEntry shared] start];
