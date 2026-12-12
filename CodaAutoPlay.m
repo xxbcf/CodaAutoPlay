@@ -75,7 +75,7 @@ static void CAPLog(NSString *format, ...) {
         [handle writeData:data];
     } @catch (__unused NSException *exception) {
     } @finally {
-        [handle closeHandle];
+        [handle closeFile];
     }
 }
 
@@ -609,8 +609,6 @@ static void CAPHandleRouteChange(NSDictionary *userInfo) {
     }
     [self addSubviewButtonToBar:bar];
 }
-
-static const NSInteger kSettingsEntryButtonTag = 9101;
 
 - (UIViewController *)findSettingsViewController {
     for (UIWindow *window in [UIApplication sharedApplication].windows) {
