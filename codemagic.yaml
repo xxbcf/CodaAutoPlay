@@ -18,8 +18,10 @@ workflows:
           ./build.sh
       - name: Verify
         script: |
-          file CodaAutoPlay.dylib
-          otool -L CodaAutoPlay.dylib
-          shasum -a 256 CodaAutoPlay.dylib
+          set -e
+          ls -l CodaAutoPlay-v*.dylib
+          file CodaAutoPlay-v*.dylib
+          otool -L CodaAutoPlay-v*.dylib
+          shasum -a 256 CodaAutoPlay-v*.dylib
     artifacts:
-      - CodaAutoPlay.dylib
+      - CodaAutoPlay-v*.dylib
